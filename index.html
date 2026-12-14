@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="es"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Velocidad en vivo</title>
+<style>
+body{margin:0;background:#1b1f26;color:#eef1f5;font:16px/1.4 system-ui,sans-serif}
+main{max-width:560px;margin:auto;padding:12px}
+canvas{width:100%;border-radius:6px;background:#000}
+video{display:none}
+button,select,input{font:600 16px system-ui;padding:10px;border-radius:6px;border:1px solid #3a414d;background:#252a33;color:#eef1f5;margin:0 4px 8px 0}
+input{width:80px}
+#big{font-size:72px;font-weight:800;line-height:1.1}
+table{width:100%;border-collapse:collapse;text-align:right}td,th{padding:6px;border-bottom:1px solid #3a414d}
+</style></head><body><main>
+<p id="msg">Apoya el móvil de lado, con todo tu cuerpo visible.</p>
+<select id="ex"><option value="k">Sentadilla</option><option value="h">Peso muerto</option><option value="e">Press (banca o militar)</option></select>
+<label>Estatura <input id="alt" type="number" value="175"> cm</label><br>
+<button id="go">Encender cámara</button><button id="flip">Cambiar cámara</button><button id="cal">Calibrar</button><button id="new">Nueva serie</button>
+<canvas id="cv"></canvas>
+<div id="big">0.00 m/s</div>
+<div id="ang"></div>
+<table id="tb"></table>
+<video id="v" playsinline muted></video>
+</main>
+<script type="module">
+import {PoseLandmarker,FilesetResolver} from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs";
+const $=i=>document.getElementById(i),v=$('v'),cv=$('cv'),x=cv.getContext('2d');
+let model,stream,facing='environment',mpp=0,last=null,hist=[],start=null,reps=[],minA=180,calAt=0,lastT=-1,running=false;
+const say=s=>{$('msg').textContent=s;speechSynthesis?.cancel();speechSynthesis?.speak(Object.assign(new SpeechSynthesisUtterance(s),{lang:'es-ES'}))};
+async function camera(){
+ stream?.getTracks().forEach(t=>t.stop());
+ stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:facing,width:{ideal:1280},height:{ideal:720}}});
+ v.srcObject=stream;await v.play();
+}
+$('go').onclick=async()=>{
+ try{
+  say('Cargando');await camera();
+  if(!model){const files=await FilesetResolver.forVisionTasks("https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm");
+   model=await PoseLandmarker.createFromOptions(files,{baseOptions:{modelAssetPath:"https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task",delegate:"GPU"},runningMode:"VIDEO",numPoses:1})}
+  navigator.wakeLock?.request('screen').catch(()=>{});
+  say('Listo. Toca calibrar y ponte de pie.');
+  if(!running){running=true;loop()}
+ }catch(e){$('msg').textContent='No se pudo iniciar: '+e.message+'. Revisa el permiso de cámara, que la dirección empiece por https y tu conexión.'}
+};
+$('flip').onclick=async()=>{facing=facing==='environment'?'user':'environment';mpp=0;if(stream)await camera().catch(e=>$('msg').textContent=e.message)};
+$('cal').onclick=()=>{if(!running)return say('Primero enciende la cámara');calAt=performance.now()+6000;say('Ponte de pie y quieto. Calibro en seis segundos.')};
+function reset(){reps=[];hist=[];start=null;minA=180;$('tb').innerHTML='';$('big').textContent='0.00 m/s'}
+$('new').onclick=()=>{reset();say('Nueva serie')};
+$('ex').onchange=reset;
+function angle(a,b,c){let g=Math.abs(Math.atan2(a.y-b.y,a.x-b.x)-Math.atan2(c.y-b.y,c.x-b.x))*180/Math.PI;return g>180?360-g:g}
+function loop(){
+ requestAnimationFrame(loop);
+ if(v.readyState<2||v.currentTime===lastT)return;lastT=v.currentTime;
+ if(cv.width!==v.videoWidth){cv.width=v.videoWidth;cv.height=v.videoHeight;mpp=0}
+ x.drawImage(v,0,0);
+ const now=performance.now(),lm=model.detectForVideo(v,now).landmarks[0];
+ if(!lm){hist=[];start=null;return}
+ const p=lm.map(q=>({x:q.x*cv.width,y:q.y*cv.height,s:q.visibility??1}));
+ x.strokeStyle='#ffd21f';x.lineWidth=4;
+ for(const c of [[11,13,15],[12,14,16],[11,23,25,27],[12,24,26,28],[11,12],[23,24]]){x.beginPath();c.forEach((i,n)=>n?x.lineTo(p[i].x,p[i].y):x.moveTo(p[i].x,p[i].y));x.stroke()}
+ if(calAt&&now>calAt){calAt=0;
+  const foot=p[27].s>p[28].s?p[27]:p[28],h=foot.y-p[0].y,cm=+$('alt').value;
+  if(foot.s<.5||p[0].s<.5||h<cv.height*.25||!(cm>0))say('No te veo entero. Repite la calibración.');
+  else{mpp=.89*cm/100/h;reset();say('Calibrado. Empieza la serie.')}}
+ const o=(p[11].s+p[13].s+p[25].s)>(p[12].s+p[14].s+p[26].s)?0:1;
+ const A={k:angle(p[23+o],p[25+o],p[27+o]),h:angle(p[11+o],p[23+o],p[25+o]),e:angle(p[11+o],p[13+o],p[15+o])};
+ $('ang').textContent=`Rodilla ${A.k.toFixed(0)}°, cadera ${A.h.toFixed(0)}°, codo ${A.e.toFixed(0)}°`;
+ if(!mpp||calAt)return;
+ const a=p[15],b=p[16],wa=a.s*a.s,wb=b.s*b.s;
+ if(Math.max(a.s,b.s)<.5){hist=[];start=null;return}
+ const y=(a.y*wa+b.y*wb)/(wa+wb);
+ last=last===null||!hist.length?y:.5*last+.5*y;
+ hist.push({t:now/1000,y:last});while(hist.length>2&&now/1000-hist[0].t>.15)hist.shift();
+ if(hist.length<2)return;
+ const f=hist[0],l=hist.at(-1),vel=(f.y-l.y)*mpp/(l.t-f.t);
+ minA=Math.min(minA,A[$('ex').value]);
+ if(vel>.08){start??={...f}}
+ else if(start&&vel<.03){
+  const rom=(start.y-l.y)*mpp,dur=l.t-start.t;start=null;
+  if(rom>.2&&dur>.2){
+   const m=rom/dur;reps.push({m,rom,a:minA});minA=180;
+   const loss=(1-m/Math.max(...reps.map(r=>r.m)))*100;
+   $('big').textContent=m.toFixed(2)+' m/s';
+   say(m.toFixed(2).replace('.',' coma ')+(loss>20?'. Para la serie':''));
+   $('tb').innerHTML='<tr><th>Rep</th><th>m/s</th><th>Recorrido</th><th>Ángulo mínimo</th></tr>'+reps.map((r,i)=>`<tr><td>${i+1}</td><td>${r.m.toFixed(2)}</td><td>${(r.rom*100).toFixed(0)} cm</td><td>${r.a.toFixed(0)}°</td></tr>`).join('')}}
+}
+</script></body></html>
