@@ -14,6 +14,7 @@ table{width:100%;border-collapse:collapse;text-align:right}td,th{padding:6px;bor
 </style></head><body><main>
 <p id="msg">Apoya el móvil de lado, con todo tu cuerpo visible.</p>
 <select id="ex"><option value="k">Sentadilla</option><option value="h">Peso muerto</option><option value="e">Press (banca o militar)</option></select>
+<label>Referencia <select id="ref"><option value="13">Codo</option><option value="11">Hombro</option><option value="15">Muñeca</option></select></label>
 <label>Estatura <input id="alt" type="number" value="175"> cm</label><br>
 <button id="go">Encender cámara</button><button id="flip">Cambiar cámara</button><button id="cal">Calibrar</button><button id="new">Nueva serie</button>
 <canvas id="cv"></canvas>
@@ -47,6 +48,7 @@ $('cal').onclick=()=>{if(!running)return say('Primero enciende la cámara');calA
 function reset(){reps=[];hist=[];start=null;minA=180;$('tb').innerHTML='';$('big').textContent='0.00 m/s'}
 $('new').onclick=()=>{reset();say('Nueva serie')};
 $('ex').onchange=reset;
+$('ref').onchange=reset;
 function angle(a,b,c){let g=Math.abs(Math.atan2(a.y-b.y,a.x-b.x)-Math.atan2(c.y-b.y,c.x-b.x))*180/Math.PI;return g>180?360-g:g}
 function loop(){
  requestAnimationFrame(loop);
@@ -66,7 +68,7 @@ function loop(){
  const A={k:angle(p[23+o],p[25+o],p[27+o]),h:angle(p[11+o],p[23+o],p[25+o]),e:angle(p[11+o],p[13+o],p[15+o])};
  $('ang').textContent=`Rodilla ${A.k.toFixed(0)}°, cadera ${A.h.toFixed(0)}°, codo ${A.e.toFixed(0)}°`;
  if(!mpp||calAt)return;
- const a=p[15],b=p[16],wa=a.s*a.s,wb=b.s*b.s;
+ const ri=+$('ref').value,a=p[ri],b=p[ri+1],wa=a.s*a.s,wb=b.s*b.s;
  if(Math.max(a.s,b.s)<.5){hist=[];start=null;return}
  const y=(a.y*wa+b.y*wb)/(wa+wb);
  last=last===null||!hist.length?y:.5*last+.5*y;
@@ -77,7 +79,7 @@ function loop(){
  if(vel>.08){start??={...f}}
  else if(start&&vel<.03){
   const rom=(start.y-l.y)*mpp,dur=l.t-start.t;start=null;
-  if(rom>.2&&dur>.2){
+  if(rom>(ri===13&&$('ex').value==='e'?.1:.2)&&dur>.2){
    const m=rom/dur;reps.push({m,rom,a:minA});minA=180;
    const loss=(1-m/Math.max(...reps.map(r=>r.m)))*100;
    $('big').textContent=m.toFixed(2)+' m/s';
